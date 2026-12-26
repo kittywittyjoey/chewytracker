@@ -1,0 +1,229 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Cat Feeder" />
+  <title>Cat Feeder Tracker</title>
+  <style>
+    :root {
+      --bg: #f5f5f7;
+      --card: #ffffff;
+      --text: #1c1c1e;
+      --muted: #6e6e73;
+      --wet: #007aff;
+      --dry: #ff9500;
+      --success: #34c759;
+      --border: #e5e5ea;
+    }
+    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    body { margin: 0; padding: 16px; background: var(--bg); color: var(--text); max-width: 500px; margin-inline: auto; }
+    h1 { font-size: 24px; margin: 8px 0 4px; }
+    .subtitle { color: var(--muted); font-size: 14px; margin-bottom: 16px; }
+    .card {
+      background: var(--card);
+      border-radius: 14px;
+      padding: 16px;
+      margin-bottom: 12px;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+    }
+    .cat-name { font-size: 19px; font-weight: 700; margin-bottom: 8px; }
+    .food-status { font-size: 13px; color: var(--muted); margin-bottom: 4px; line-height: 1.4; }
+    .food-status strong { color: var(--text); }
+    .btn-row { display: flex; gap: 10px; margin-top: 12px; }
+    button {
+      flex: 1;
+      color: white;
+      border: none;
+      border-radius: 10px;
+      padding: 11px 12px;
+      font-size: 15px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button:active { opacity: 0.75; }
+    .btn-wet { background: var(--wet); }
+    .btn-dry { background: var(--dry); }
+    .btn-recent { background: var(--success); }
+    input[type="text"] {
+      width: 100%;
+      padding: 10px 12px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      font-size: 15px;
+      margin-top: 6px;
+    }
+    .label { font-size: 13px; font-weight: 600; color: var(--muted); }
+    .history-item {
+      padding: 10px 0;
+      border-bottom: 1px solid var(--border);
+      font-size: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+    }
+    .history-item:last-child { border-bottom: none; }
+    .badge {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 6px;
+      border-radius: 6px;
+      color: white;
+      margin-left: 4px;
+      vertical-align: middle;
+    }
+    .badge-wet { background: var(--wet); }
+    .badge-dry { background: var(--dry); }
+    .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--success); margin-right: 6px; }
+    .error { color: #ff3b30; font-size: 13px; margin-bottom: 12px; }
+  </style>
+</head>
+<body>
+
+  <h1>🐾 Cat Feeder</h1>
+  <div class="subtitle"><span class="status-dot"></span>Synced live for everyone</div>
+
+  <div id="error" class="error"></div>
+
+  <div class="card">
+    <div class="label">Your name (saved on this phone)</div>
+    <input type="text" id="feederName" placeholder="e.g., Alex" />
+  </div>
+
+  <div id="catsContainer"></div>
+
+  <div class="card">
+    <div class="label" style="margin-bottom: 8px;">Recent Feedings</div>
+    <div id="historyList">Loading...</div>
+  </div>
+
+  <script>
+    // ======= CONFIGURE THESE TWO THINGS =======
+    const DB_URL = "https://cat-feeder-2fc31-default-rtdb.firebaseio.com"; // e.g., https://cat-feeder-default-rtdb.firebaseio.com
+    const CATS = ["Chewy", "Suki", "Kitty Witty", "Joey"]; // Add or remove as many cats as you have
+    // ==========================================
+
+    const cleanUrl = DB_URL.replace(/\/$/, "");
+    const feederInput = document.getElementById("feederName");
+    const errorEl = document.getElementById("error");
+
+    feederInput.value = localStorage.getItem("catFeederName") || "";
+    feederInput.addEventListener("input", () => {
+      localStorage.setItem("catFeederName", feederInput.value.trim());
+    });
+
+    function formatDateTime(isoString) {
+      const d = new Date(isoString);
+      return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) +
+             " at " +
+             d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    }
+
+    function hoursAgo(isoString) {
+      return (Date.now() - new Date(isoString).getTime()) / (1000 * 60 * 60);
+    }
+
+    async function loadFeedings() {
+      if (cleanUrl.includes("PASTE_YOUR_FIREBASE")) {
+        errorEl.textContent = "Please paste your Firebase Database URL into index.html.";
+        return;
+      }
+      try {
+        const res = await fetch(`${cleanUrl}/feedings.json`);
+        const data = await res.json();
+        const logs = data
+          ? Object.values(data).sort((a, b) => new Date(b.time) - new Date(a.time))
+          : [];
+        renderCats(logs);
+        renderHistory(logs);
+        errorEl.textContent = "";
+      } catch (err) {
+        errorEl.textContent = "Could not connect to database. Check your URL and rules.";
+      }
+    }
+
+    function renderCats(logs) {
+      const container = document.getElementById("catsContainer");
+      container.innerHTML = "";
+
+      CATS.forEach(cat => {
+        const lastWet = logs.find(l => l.cat === cat && l.foodType === "Wet");
+        const lastDry = logs.find(l => l.cat === cat && l.foodType === "Dry");
+
+        const wetRecent = lastWet && hoursAgo(lastWet.time) < 4;
+        const dryRecent = lastDry && hoursAgo(lastDry.time) < 4;
+
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <div class="cat-name">${cat}</div>
+          <div class="food-status">
+            <strong>Wet:</strong> ${lastWet ? `${formatDateTime(lastWet.time)} by ${lastWet.by}` : "Not logged yet"}
+          </div>
+          <div class="food-status">
+            <strong>Dry:</strong> ${lastDry ? `${formatDateTime(lastDry.time)} by ${lastDry.by}` : "Not logged yet"}
+          </div>
+          <div class="btn-row">
+            <button class="${wetRecent ? "btn-recent" : "btn-wet"}" onclick="logFeeding('${cat}', 'Wet')">
+              ${wetRecent ? "Wet ✓" : "Feed Wet"}
+            </button>
+            <button class="${dryRecent ? "btn-recent" : "btn-dry"}" onclick="logFeeding('${cat}', 'Dry')">
+              ${dryRecent ? "Dry ✓" : "Feed Dry"}
+            </button>
+          </div>
+        `;
+        container.appendChild(card);
+      });
+    }
+
+    function renderHistory(logs) {
+      const historyEl = document.getElementById("historyList");
+      if (logs.length === 0) {
+        historyEl.innerHTML = `<div class="food-status">No feedings logged yet.</div>`;
+        return;
+      }
+      historyEl.innerHTML = logs.slice(0, 20).map(l => {
+        const type = l.foodType || "Food";
+        const badgeClass = type === "Wet" ? "badge-wet" : "badge-dry";
+        return `
+          <div class="history-item">
+            <span>
+              <strong>${l.cat}</strong>
+              <span class="badge ${badgeClass}">${type}</span>
+              — ${l.by}
+            </span>
+            <span style="color: var(--muted); font-size: 12px; text-align: right;">${formatDateTime(l.time)}</span>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function logFeeding(cat, foodType) {
+      const by = feederInput.value.trim() || "Someone";
+      const entry = {
+        cat,
+        foodType,
+        by,
+        time: new Date().toISOString()
+      };
+      try {
+        await fetch(`${cleanUrl}/feedings.json`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(entry)
+        });
+        loadFeedings();
+      } catch (err) {
+        errorEl.textContent = "Failed to save feeding. Try again.";
+      }
+    }
+
+    loadFeedings();
+    setInterval(loadFeedings, 15000);
+  </script>
+</body>
+</html>
