@@ -16,6 +16,7 @@
       --wet: #007aff;
       --dry: #ff9500;
       --success: #34c759;
+      --danger: #ff3b30;
       --border: #e5e5ea;
     }
     * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -34,7 +35,6 @@
     .food-status strong { color: var(--text); }
     .btn-row { display: flex; gap: 10px; margin-top: 12px; }
     button {
-      flex: 1;
       color: white;
       border: none;
       border-radius: 10px;
@@ -43,6 +43,7 @@
       font-weight: 600;
       cursor: pointer;
     }
+    .btn-row button { flex: 1; }
     button:active { opacity: 0.75; }
     .btn-wet { background: var(--wet); }
     .btn-dry { background: var(--dry); }
@@ -66,6 +67,16 @@
       gap: 8px;
     }
     .history-item:last-child { border-bottom: none; }
+    .history-meta { display: flex; flex-direction: column; gap: 2px; }
+    .history-actions { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+    .btn-delete {
+      background: transparent;
+      color: var(--danger);
+      border: 1px solid rgba(255, 59, 48, 0.35);
+      padding: 5px 9px;
+      font-size: 12px;
+      border-radius: 8px;
+    }
     .badge {
       display: inline-block;
       font-size: 11px;
@@ -79,7 +90,7 @@
     .badge-wet { background: var(--wet); }
     .badge-dry { background: var(--dry); }
     .status-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--success); margin-right: 6px; }
-    .error { color: #ff3b30; font-size: 13px; margin-bottom: 12px; }
+    .error { color: var(--danger); font-size: 13px; margin-bottom: 12px; }
   </style>
 </head>
 <body>
@@ -103,8 +114,8 @@
 
   <script>
     // ======= CONFIGURE THESE TWO THINGS =======
-    const DB_URL = "https://cat-feeder-2fc31-default-rtdb.firebaseio.com"; // e.g., https://cat-feeder-default-rtdb.firebaseio.com
-    const CATS = ["Chewy", "Suki", "Kitty Witty", "Joey"]; // Add or remove as many cats as you have
+    const DB_URL = "PASTE_YOUR_FIREBASE_DATABASE_URL_HERE"; // e.g., https://cat-feeder-default-rtdb.firebaseio.com
+    const CATS = ["Milo", "Luna", "Oliver"]; // Add or remove as many cats as you have
     // ==========================================
 
     const cleanUrl = DB_URL.replace(/\/$/, "");
@@ -136,7 +147,9 @@
         const res = await fetch(`${cleanUrl}/feedings.json`);
         const data = await res.json();
         const logs = data
-          ? Object.values(data).sort((a, b) => new Date(b.time) - new Date(a.time))
+          ? Object.entries(data)
+              .map(([id, entry]) => ({ id, ...entry }))
+              .sort((a, b) => new Date(b.time) - new Date(a.time))
           : [];
         renderCats(logs);
         renderHistory(logs);
@@ -189,14 +202,20 @@
       historyEl.innerHTML = logs.slice(0, 20).map(l => {
         const type = l.foodType || "Food";
         const badgeClass = type === "Wet" ? "badge-wet" : "badge-dry";
+        const safeLabel = `${l.cat} (${type}) at ${formatDateTime(l.time)}`.replace(/'/g, "\\'");
         return `
           <div class="history-item">
-            <span>
-              <strong>${l.cat}</strong>
-              <span class="badge ${badgeClass}">${type}</span>
-              — ${l.by}
-            </span>
-            <span style="color: var(--muted); font-size: 12px; text-align: right;">${formatDateTime(l.time)}</span>
+            <div class="history-meta">
+              <span>
+                <strong>${l.cat}</strong>
+                <span class="badge ${badgeClass}">${type}</span>
+                — ${l.by}
+              </span>
+              <span style="color: var(--muted); font-size: 12px;">${formatDateTime(l.time)}</span>
+            </div>
+            <div class="history-actions">
+              <button class="btn-delete" onclick="deleteFeeding('${l.id}', '${safeLabel}')">Remove</button>
+            </div>
           </div>
         `;
       }).join("");
@@ -219,6 +238,19 @@
         loadFeedings();
       } catch (err) {
         errorEl.textContent = "Failed to save feeding. Try again.";
+      }
+    }
+
+    async function deleteFeeding(id, label) {
+      if (!confirm(`Remove accidental log for ${label}?`)) return;
+      try {
+        const res = await fetch(`${cleanUrl}/feedings/${encodeURIComponent(id)}.json`, {
+          method: "DELETE"
+        });
+        if (!res.ok) throw new Error("Delete failed");
+        loadFeedings();
+      } catch (err) {
+        errorEl.textContent = "Could not remove log. Try again.";
       }
     }
 
