@@ -17,6 +17,7 @@
       --wet: #007aff;
       --dry: #ff9500;
       --success: #34c759;
+      --success-bg: #eefaf1;
       --danger: #ff3b30;
       --border: #e5e5ea;
     }
@@ -32,8 +33,17 @@
       box-shadow: 0 1px 3px rgba(0,0,0,0.06);
     }
     .cat-name { font-size: 19px; font-weight: 700; margin-bottom: 8px; }
-    .food-status { font-size: 13px; color: var(--muted); margin-bottom: 4px; line-height: 1.4; }
+    .food-status { font-size: 13px; color: var(--muted); margin-bottom: 6px; line-height: 1.4; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
     .food-status strong { color: var(--text); }
+    .day-pill {
+      display: inline-block;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 7px;
+      border-radius: 999px;
+    }
+    .day-pill-today { background: #d1f4da; color: #1b6e2e; }
+    .day-pill-past { background: #ececf1; color: #5c5c63; }
     .btn-row { display: flex; gap: 10px; margin-top: 12px; }
     button {
       color: white;
@@ -58,14 +68,45 @@
       margin-top: 6px;
     }
     .label { font-size: 13px; font-weight: 600; color: var(--muted); }
+    .day-group {
+      margin-top: 12px;
+      border-radius: 12px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .day-group:first-child { margin-top: 0; }
+    .day-group-today {
+      border-color: #b7ebc4;
+      background: var(--success-bg);
+    }
+    .day-header {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      padding: 8px 12px;
+      background: #f2f2f7;
+      color: var(--muted);
+      border-bottom: 1px solid var(--border);
+    }
+    .day-group-today .day-header {
+      background: #d8f6df;
+      color: #1b6e2e;
+      border-bottom-color: #b7ebc4;
+    }
     .history-item {
-      padding: 10px 0;
+      padding: 10px 12px;
       border-bottom: 1px solid var(--border);
       font-size: 14px;
       display: flex;
       justify-content: space-between;
       align-items: center;
       gap: 8px;
+      background: var(--card);
+    }
+    .day-group-today .history-item {
+      background: var(--success-bg);
+      border-bottom-color: #d1f4da;
     }
     .history-item:last-child { border-bottom: none; }
     .history-meta { display: flex; flex-direction: column; gap: 2px; }
@@ -109,14 +150,14 @@
   <div id="catsContainer"></div>
 
   <div class="card">
-    <div class="label" style="margin-bottom: 8px;">Recent Feedings</div>
+    <div class="label" style="margin-bottom: 10px;">Recent Feedings</div>
     <div id="historyList">Loading...</div>
   </div>
 
   <script>
     // ======= CONFIGURE THESE TWO THINGS =======
-    const DB_URL = "https://cat-feeder-2fc31-default-rtdb.firebaseio.com"; // e.g., https://cat-feeder-default-rtdb.firebaseio.com
-    const CATS = ["Chewy", "Suki", "Kitty Witty", "Joey"]; // Add or remove as many cats as you have
+    const DB_URL = "https://cat-feeder-2fc31-default-rtdb.firebaseio.com";
+    const CATS = ["Chewy", "Suki", "Kitty Witty", "Joey"];
     // ==========================================
 
     const cleanUrl = DB_URL.replace(/\/$/, "");
@@ -128,11 +169,52 @@
       localStorage.setItem("catFeederName", feederInput.value.trim());
     });
 
+    function getDayKey(isoString) {
+      const d = new Date(isoString);
+      return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+    }
+
+    function getDayLabel(dayKey) {
+      const todayKey = getDayKey(new Date().toISOString());
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      const yesterdayKey = getDayKey(yesterday.toISOString());
+
+      const [year, month, day] = dayKey.split("-").map(Number);
+      const d = new Date(year, month - 1, day);
+      const dateText = d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric" });
+
+      if (dayKey === todayKey) return `Today · ${dateText}`;
+      if (dayKey === yesterdayKey) return `Yesterday · ${dateText}`;
+      return d.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+    }
+
+    function formatTime(isoString) {
+      return new Date(isoString).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+    }
+
     function formatDateTime(isoString) {
       const d = new Date(isoString);
       return d.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" }) +
              " at " +
-             d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+             formatTime(isoString);
+    }
+
+    function formatStatusBadge(log) {
+      if (!log) return `<span>Not logged yet</span>`;
+      const isToday = getDayKey(log.time) === getDayKey(new Date().toISOString());
+      const yesterday = new Date();
+      yesterday.setDate(yesterday.getDate() - 1);
+      const isYesterday = getDayKey(log.time) === getDayKey(yesterday.toISOString());
+
+      const dayText = isToday
+        ? "Today"
+        : isYesterday
+          ? "Yesterday"
+          : new Date(log.time).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+
+      const pillClass = isToday ? "day-pill-today" : "day-pill-past";
+      return `<span class="day-pill ${pillClass}">${dayText}</span> <span>${formatTime(log.time)} by ${log.by}</span>`;
     }
 
     function hoursAgo(isoString) {
@@ -176,10 +258,10 @@
         card.innerHTML = `
           <div class="cat-name">${cat}</div>
           <div class="food-status">
-            <strong>Wet:</strong> ${lastWet ? `${formatDateTime(lastWet.time)} by ${lastWet.by}` : "Not logged yet"}
+            <strong>Wet:</strong> ${formatStatusBadge(lastWet)}
           </div>
           <div class="food-status">
-            <strong>Dry:</strong> ${lastDry ? `${formatDateTime(lastDry.time)} by ${lastDry.by}` : "Not logged yet"}
+            <strong>Dry:</strong> ${formatStatusBadge(lastDry)}
           </div>
           <div class="btn-row">
             <button class="${wetRecent ? "btn-recent" : "btn-wet"}" onclick="logFeeding('${cat}', 'Wet')">
@@ -200,23 +282,43 @@
         historyEl.innerHTML = `<div class="food-status">No feedings logged yet.</div>`;
         return;
       }
-      historyEl.innerHTML = logs.slice(0, 20).map(l => {
-        const type = l.foodType || "Food";
-        const badgeClass = type === "Wet" ? "badge-wet" : "badge-dry";
-        const safeLabel = `${l.cat} (${type}) at ${formatDateTime(l.time)}`.replace(/'/g, "\\'");
+
+      const todayKey = getDayKey(new Date().toISOString());
+      const groups = new Map();
+
+      logs.slice(0, 30).forEach(l => {
+        const key = getDayKey(l.time);
+        if (!groups.has(key)) groups.set(key, []);
+        groups.get(key).push(l);
+      });
+
+      historyEl.innerHTML = Array.from(groups.entries()).map(([dayKey, items]) => {
+        const isToday = dayKey === todayKey;
+        const rows = items.map(l => {
+          const type = l.foodType || "Food";
+          const badgeClass = type === "Wet" ? "badge-wet" : "badge-dry";
+          const safeLabel = `${l.cat} (${type}) at ${formatDateTime(l.time)}`.replace(/'/g, "\\'");
+          return `
+            <div class="history-item">
+              <div class="history-meta">
+                <span>
+                  <strong>${l.cat}</strong>
+                  <span class="badge ${badgeClass}">${type}</span>
+                  — ${l.by}
+                </span>
+                <span style="color: var(--muted); font-size: 12px;">${formatTime(l.time)}</span>
+              </div>
+              <div class="history-actions">
+                <button class="btn-delete" onclick="deleteFeeding('${l.id}', '${safeLabel}')">Remove</button>
+              </div>
+            </div>
+          `;
+        }).join("");
+
         return `
-          <div class="history-item">
-            <div class="history-meta">
-              <span>
-                <strong>${l.cat}</strong>
-                <span class="badge ${badgeClass}">${type}</span>
-                — ${l.by}
-              </span>
-              <span style="color: var(--muted); font-size: 12px;">${formatDateTime(l.time)}</span>
-            </div>
-            <div class="history-actions">
-              <button class="btn-delete" onclick="deleteFeeding('${l.id}', '${safeLabel}')">Remove</button>
-            </div>
+          <div class="day-group ${isToday ? "day-group-today" : ""}">
+            <div class="day-header">${getDayLabel(dayKey)}</div>
+            ${rows}
           </div>
         `;
       }).join("");
