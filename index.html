@@ -32,7 +32,50 @@
       margin-bottom: 12px;
       box-shadow: 0 1px 3px rgba(0,0,0,0.06);
     }
-    .cat-name { font-size: 19px; font-weight: 700; margin-bottom: 8px; }
+    .cat-header {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin-bottom: 10px;
+    }
+    .avatar-wrap {
+      position: relative;
+      width: 54px;
+      height: 54px;
+      flex-shrink: 0;
+      cursor: pointer;
+    }
+    .avatar {
+      width: 54px;
+      height: 54px;
+      border-radius: 50%;
+      object-fit: cover;
+      background: #e5e5ea;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 22px;
+      font-weight: 700;
+      color: #6e6e73;
+      border: 2px solid var(--border);
+    }
+    .avatar-edit {
+      position: absolute;
+      bottom: -2px;
+      right: -2px;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: var(--text);
+      color: #ffffff;
+      font-size: 11px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 2px solid var(--card);
+    }
+    .cat-name { font-size: 19px; font-weight: 700; }
+    .avatar-hint { font-size: 11px; color: var(--muted); margin-top: 2px; }
     .food-status { font-size: 13px; color: var(--muted); margin-bottom: 6px; line-height: 1.4; display: flex; align-items: center; flex-wrap: wrap; gap: 4px; }
     .food-status strong { color: var(--text); }
     .day-pill {
@@ -147,6 +190,9 @@
     <input type="text" id="feederName" placeholder="e.g., Alex" />
   </div>
 
+  <!-- Hidden file picker shared by all cat avatars -->
+  <input type="file" id="photoInput" accept="image/*" style="display: none;" />
+
   <div id="catsContainer"></div>
 
   <div class="card">
@@ -162,12 +208,65 @@
 
     const cleanUrl = DB_URL.replace(/\/$/, "");
     const feederInput = document.getElementById("feederName");
+    const photoInput = document.getElementById("photoInput");
     const errorEl = document.getElementById("error");
+
+    let avatars = {};
+    let selectedCatForPhoto = null;
 
     feederInput.value = localStorage.getItem("catFeederName") || "";
     feederInput.addEventListener("input", () => {
       localStorage.setItem("catFeederName", feederInput.value.trim());
     });
+
+    function openPhotoPicker(cat) {
+      selectedCatForPhoto = cat;
+      photoInput.value = "";
+      photoInput.click();
+    }
+
+    photoInput.addEventListener("change", (event) => {
+      const file = event.target.files[0];
+      if (!file || !selectedCatForPhoto) return;
+
+      const reader = new FileReader();
+      reader.onload = (e) => {
+        const img = new Image();
+        img.onload = async () => {
+          // Center-crop to a 160x160 square thumbnail
+          const size = 160;
+          const canvas = document.createElement("canvas");
+          canvas.width = size;
+          canvas.height = size;
+          const ctx = canvas.getContext("2d");
+
+          const minSide = Math.min(img.width, img.height);
+          const sx = (img.width - minSide) / 2;
+          const sy = (img.height - minSide) / 2;
+          ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+
+          const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
+          await saveAvatar(selectedCatForPhoto, dataUrl);
+        };
+        img.src = e.target.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    async function saveAvatar(cat, dataUrl) {
+      try {
+        const res = await fetch(`${cleanUrl}/avatars/${encodeURIComponent(cat)}.json`, {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(dataUrl)
+        });
+        if (!res.ok) throw new Error("Upload failed");
+        avatars[cat] = dataUrl;
+        loadAll();
+      } catch (err) {
+        errorEl.textContent = "Could not save profile picture. Try again.";
+      }
+    }
 
     function getDayKey(isoString) {
       const d = new Date(isoString);
@@ -221,14 +320,20 @@
       return (Date.now() - new Date(isoString).getTime()) / (1000 * 60 * 60);
     }
 
-    async function loadFeedings() {
+    async function loadAll() {
       if (cleanUrl.includes("PASTE_YOUR_FIREBASE")) {
         errorEl.textContent = "Please paste your Firebase Database URL into index.html.";
         return;
       }
       try {
-        const res = await fetch(`${cleanUrl}/feedings.json`);
-        const data = await res.json();
+        const [feedRes, avatarRes] = await Promise.all([
+          fetch(`${cleanUrl}/feedings.json`),
+          fetch(`${cleanUrl}/avatars.json`)
+        ]);
+        const data = await feedRes.json();
+        const avatarData = await avatarRes.json();
+        avatars = avatarData || {};
+
         const logs = data
           ? Object.entries(data)
               .map(([id, entry]) => ({ id, ...entry }))
@@ -252,11 +357,25 @@
 
         const wetRecent = lastWet && hoursAgo(lastWet.time) < 4;
         const dryRecent = lastDry && hoursAgo(lastDry.time) < 4;
+        const safeCat = cat.replace(/'/g, "\\'");
+
+        const avatarHtml = avatars[cat]
+          ? `<img class="avatar" src="${avatars[cat]}" alt="${cat}" />`
+          : `<div class="avatar">${cat.charAt(0).toUpperCase()}</div>`;
 
         const card = document.createElement("div");
         card.className = "card";
         card.innerHTML = `
-          <div class="cat-name">${cat}</div>
+          <div class="cat-header">
+            <div class="avatar-wrap" onclick="openPhotoPicker('${safeCat}')" title="Tap to set photo">
+              ${avatarHtml}
+              <div class="avatar-edit">✎</div>
+            </div>
+            <div>
+              <div class="cat-name">${cat}</div>
+              <div class="avatar-hint">${avatars[cat] ? "Tap photo to change" : "Tap circle to add photo"}</div>
+            </div>
+          </div>
           <div class="food-status">
             <strong>Wet:</strong> ${formatStatusBadge(lastWet)}
           </div>
@@ -264,10 +383,10 @@
             <strong>Dry:</strong> ${formatStatusBadge(lastDry)}
           </div>
           <div class="btn-row">
-            <button class="${wetRecent ? "btn-recent" : "btn-wet"}" onclick="logFeeding('${cat}', 'Wet')">
+            <button class="${wetRecent ? "btn-recent" : "btn-wet"}" onclick="logFeeding('${safeCat}', 'Wet')">
               ${wetRecent ? "Wet ✓" : "Feed Wet"}
             </button>
-            <button class="${dryRecent ? "btn-recent" : "btn-dry"}" onclick="logFeeding('${cat}', 'Dry')">
+            <button class="${dryRecent ? "btn-recent" : "btn-dry"}" onclick="logFeeding('${safeCat}', 'Dry')">
               ${dryRecent ? "Dry ✓" : "Feed Dry"}
             </button>
           </div>
@@ -338,7 +457,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(entry)
         });
-        loadFeedings();
+        loadAll();
       } catch (err) {
         errorEl.textContent = "Failed to save feeding. Try again.";
       }
@@ -351,14 +470,14 @@
           method: "DELETE"
         });
         if (!res.ok) throw new Error("Delete failed");
-        loadFeedings();
+        loadAll();
       } catch (err) {
         errorEl.textContent = "Could not remove log. Try again.";
       }
     }
 
-    loadFeedings();
-    setInterval(loadFeedings, 15000);
+    loadAll();
+    setInterval(loadAll, 15000);
   </script>
 </body>
 </html>
